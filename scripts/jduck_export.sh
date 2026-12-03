@@ -66,6 +66,8 @@ fi
 [[ "$exp" =~ _lrel([0-9.]+) ]] && envs+=("JDUCK_LIN_REL_W=${BASH_REMATCH[1]}")
 [[ "$exp" =~ _yrel([0-9.]+) ]] && envs+=("JDUCK_YAW_REL_W=${BASH_REMATCH[1]}")
 [[ "$exp" =~ _axis([0-9.]+) ]] && envs+=("JDUCK_AXIS_FRACTION=${BASH_REMATCH[1]}")
+[[ "$exp" =~ _pulse([0-9.]+) ]] && envs+=("JDUCK_WALK_STOP=${BASH_REMATCH[1]}")
+[[ "$exp" =~ _supply([0-9.]+)-([0-9.]+) ]] && envs+=("JDUCK_SUPPLY_DR=${BASH_REMATCH[1]},${BASH_REMATCH[2]}")
 [[ "$exp" =~ _ps([0-9.]+) ]] && envs+=("JDUCK_POSE_STAND_STD=${BASH_REMATCH[1]}")
 [[ "$exp" =~ _sp([0-9.]+)(s([0-9.]+))? ]] && { envs+=("JDUCK_STANCE_W=${BASH_REMATCH[1]}"); [ -n "${BASH_REMATCH[3]}" ] && envs+=("JDUCK_STANCE_STD=${BASH_REMATCH[3]}"); }
 [[ "$exp" =~ _sp[0-9.]+(s[0-9.]+)?a(_|$) ]] && envs+=("JDUCK_STANCE_ALL=1")
@@ -73,6 +75,8 @@ fi
 [[ "$exp" =~ _sl([0-9.]+) ]] && envs+=("JDUCK_STANCE_L1=${BASH_REMATCH[1]}")
 [[ "$exp" =~ _sl[0-9.]+s([0-9]+) ]] && envs+=("JDUCK_STANCE_L1_START=${BASH_REMATCH[1]}")
 [[ "$exp" =~ _tl([0-9.]+) ]] && envs+=("JDUCK_STAND_TILT=${BASH_REMATCH[1]}")
+[[ "$exp" =~ _mu([0-9.]+)-([0-9.]+) ]] && envs+=("JDUCK_FOOT_MU=${BASH_REMATCH[1]},${BASH_REMATCH[2]}")
+[[ "$exp" =~ _yk([0-9.]+) ]] && envs+=("JDUCK_YAW_KICK=${BASH_REMATCH[1]}")
 [[ "$exp" =~ _hh([0-9.]+)(s([0-9.]+))? ]] && { envs+=("JDUCK_HEADING_W=${BASH_REMATCH[1]}"); [ -n "${BASH_REMATCH[3]}" ] && envs+=("JDUCK_HEADING_STD=${BASH_REMATCH[3]}"); }
 [[ "$exp" =~ _dl([0-9]+)-([0-9]+) ]] && envs+=("JDUCK_ACT_DELAY=${BASH_REMATCH[1]},${BASH_REMATCH[2]}")
 [[ "$exp" =~ _tdr([0-9.]+)-([0-9.]+) ]] && envs+=("JDUCK_TORQUE_DR=${BASH_REMATCH[1]},${BASH_REMATCH[2]}")

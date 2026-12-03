@@ -4843,6 +4843,241 @@ class VelocityCommandCommandOnlyCfg(UniformVelocityCommandCfg):
         return VelocityCommandCommandOnly(self, env)
 
 
+class WalkStopVelocityCommand(VelocityCommandCommandOnly):
+    """Mix normal twist sampling with complete move and stop trials."""
+
+    def __init__(self, cfg, env):
+        super().__init__(cfg, env)
+        self.pulse_mask = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
+        self.pulse_duration = torch.zeros_like(self.time_left)
+        self.pulse_tail = torch.zeros_like(self.time_left)
+        self.pulse_peak = torch.zeros_like(self.time_left)
+        self.pulse_heading = torch.zeros_like(self.time_left)
+        self.pulse_origin = torch.zeros((self.num_envs, 2), device=self.device)
+        self.fast_pulse = torch.zeros_like(self.pulse_mask)
+        self.pulse_twist = torch.zeros_like(self.vel_command_b)
+        self.pulse_ramp = torch.full_like(self.time_left, cfg.ramp_s)
+        self.pulse_goal_heading = torch.zeros_like(self.time_left)
+
+    def _resample_command(self, env_ids):
+        super()._resample_command(env_ids)
+        r = torch.rand((len(env_ids), 6), device=self.device)
+        selected = r[:, 0] < self.cfg.pulse_fraction
+        self.pulse_mask[env_ids] = selected
+        ids = env_ids[selected]
+        p = r[selected]
+        # Keep the climb from large training commands to the real keyboard range.
+        cap = self.cfg.ranges.lin_vel_x[1]
+        lo = min(max(0.05, 0.30 * cap), cap)
+        hi = torch.where(p[:, 1] < 0.55, min(max(0.08, 0.52 * cap), cap), cap)
+        self.pulse_peak[ids] = lo + (hi - lo) * p[:, 2]
+        rest = 0.6 + 0.7 * p[:, 3]
+        hold_time = 1.7 + 2.5 * p[:, 4]
+        self.fast_pulse[env_ids] = False
+        self.pulse_ramp[ids] = self.cfg.ramp_s
+        if self.cfg.fast_fraction:
+            fast = torch.rand(len(ids), device=self.device) < self.cfg.fast_fraction
+            fast_ids = ids[fast]
+            lo, hi = (min(v, cap) for v in self.cfg.fast_speed_range)
+            self.fast_pulse[fast_ids] = True
+            self.pulse_peak[fast_ids] = lo + (hi - lo) * p[fast, 2]
+            hold_time[fast] = 3.5 + 3.5 * p[fast, 4]
+        self.pulse_twist[ids, 0] = self.pulse_peak[ids]
+        self.pulse_twist[ids, 1:] = 0.
+        if self.cfg.multi_axis:
+            # Two distinct forward bands, backward, both strafes, both spins,
+            # and arcs. These commands carry the same 3D twist as the runtime.
+            vx = self.cfg.ranges.lin_vel_x[1]
+            vy = self.cfg.ranges.lin_vel_y[1]
+            wz = self.cfg.ranges.ang_vel_z[1]
+            profiles = [
+                [.05, 0., 0.], [.12, 0., 0.], [-.055, 0., 0.],
+                [0., .05, 0.], [0., -.05, 0.], [0., 0., .25], [0., 0., -.25],
+                [.07, 0., .20], [.07, 0., -.20],
+            ]
+            if self.cfg.keyboard_mix:
+                profiles += [
+                    [.12, 0., 0.], [.12, 0., 0.],
+                    [.12, .05, 0.], [.12, -.05, 0.],
+                    [.12, 0., .25], [.12, 0., -.25],
+                ]
+            table = self.pulse_twist.new_tensor(profiles)
+            mode = (p[:, 1] * len(table)).long()
+            scale = .8 + .4 * p[:, 2:3]
+            cap = self.pulse_twist.new_tensor([vx, vy, wz])
+            self.pulse_twist[ids] = (table[mode] * scale).clamp(-cap, cap)
+            ramp_nom = self.cfg.ramp_s
+            if self.cfg.ramp_range_s is not None:
+                r_lo, r_hi = self.cfg.ramp_range_s
+                ramp_nom = r_lo + (r_hi - r_lo) * torch.rand(len(ids), device=self.device)
+            self.pulse_ramp[ids] = torch.where(p[:, 5] < self.cfg.abrupt_fraction, .001, ramp_nom)
+            hold_min, hold_max = self.cfg.multi_axis_hold_range
+            hold_time = hold_min + (hold_max - hold_min) * p[:, 4]
+        if self.cfg.short_pulse_fraction > 0 and len(ids) > 0:
+            s_lo, s_hi = self.cfg.short_hold_range
+            q = torch.rand((len(ids), 2), device=self.device)
+            short_hold = s_lo + (s_hi - s_lo) * q[:, 1]
+            hold_time = torch.where(q[:, 0] < self.cfg.short_pulse_fraction, short_hold, hold_time)
+        self.pulse_duration[ids] = 2 * self.pulse_ramp[ids] + hold_time
+        self.pulse_tail[ids] = 1.4 + 1.4 * p[:, 5]
+        self.time_left[ids] = rest + self.pulse_duration[ids] + self.pulse_tail[ids]
+        self.pulse_heading[ids] = self.robot.data.heading_w[ids]
+        if self.cfg.fast_fraction or self.cfg.multi_axis:
+            self.pulse_origin[ids] = self.robot.data.root_link_pos_w[ids, :2]
+        self.pulse_goal_heading[ids] = self.pulse_heading[ids]
+        self.is_world_env[ids] = False
+        self.is_heading_env[ids] = False
+        self.is_standing_env[ids] = False
+
+    def _update_command(self):
+        super()._update_command()
+        ids = self.pulse_mask.nonzero(as_tuple=False).flatten()
+        elapsed = self.pulse_duration[ids] + self.pulse_tail[ids] - self.time_left[ids]
+        envelope = torch.minimum(elapsed, self.pulse_duration[ids] - elapsed)
+        self.vel_command_b[ids] = self.pulse_twist[ids] * (envelope / self.pulse_ramp[ids]).clamp(0, 1)[:, None]
+        resting = ids[elapsed <= 0]
+        self.pulse_heading[resting] = self.robot.data.heading_w[resting]
+        if self.cfg.fast_fraction or self.cfg.multi_axis:
+            self.pulse_origin[resting] = self.robot.data.root_link_pos_w[resting, :2]
+        if self.cfg.multi_axis:
+            self.pulse_goal_heading[resting] = self.pulse_heading[resting]
+            self.pulse_goal_heading[ids] += self.vel_command_b[ids, 2] * self._env.step_dt
+
+
+@_dataclass(kw_only=True)
+class WalkStopVelocityCommandCfg(VelocityCommandCommandOnlyCfg):
+    pulse_fraction: float = 0.5
+    ramp_s: float = 0.5
+    fast_fraction: float = 0.0
+    fast_speed_range: tuple[float, float] = (0.10, 0.15)
+    multi_axis: bool = False
+    keyboard_mix: bool = False
+    abrupt_fraction: float = 0.35
+    multi_axis_hold_range: tuple[float, float] = (2.3, 5.8)
+    short_pulse_fraction: float = 0.0
+    short_hold_range: tuple[float, float] = (0.50, 1.65)
+    ramp_range_s: tuple[float, float] | None = None
+
+    def build(self, env: ManagerBasedRlEnv) -> WalkStopVelocityCommand:
+        return WalkStopVelocityCommand(self, env)
+
+
+class fast_pulse_tracking:
+    """Track forward speed and lateral displacement in the pulse's initial frame."""
+
+    def __init__(self, cfg, env):
+        self.velocity = torch.zeros((env.num_envs, 2), device=env.device)
+        self.alpha = min(1.0, env.step_dt / 0.25)
+
+    def reset(self, env_ids=None):
+        self.velocity[env_ids if env_ids is not None else slice(None)] = 0.0
+
+    def __call__(self, env, speed_std: float, lateral_std: float, command_name: str = "twist",
+                 all_pulses: bool = False):
+        term = env.command_manager.get_term(command_name)
+        robot = term.robot.data
+        self.velocity.lerp_(robot.root_link_lin_vel_w[:, :2], self.alpha)
+        yaw = term.pulse_heading
+        forward = torch.stack((yaw.cos(), yaw.sin()), dim=1)
+        lateral = torch.stack((-forward[:, 1], forward[:, 0]), dim=1)
+        speed = (self.velocity * forward).sum(1)
+        cross_speed = (self.velocity * lateral).sum(1)
+        cross_track = ((robot.root_link_pos_w[:, :2] - term.pulse_origin) * lateral).sum(1)
+        heading = wrap_to_pi(robot.heading_w - yaw)
+        command = term.command[:, 0]
+        std = torch.clamp(command * (speed_std / 0.12), min=0.022) if all_pulses else speed_std
+        error = (
+            ((speed - command) / std).square()
+            + (cross_track / lateral_std).square()
+            + (cross_speed / 0.07).square()
+            + (heading / 0.24).square()
+        )
+        active = term.pulse_mask if all_pulses else term.fast_pulse
+        return torch.where(active & (command >= 0.035), torch.exp(-error), 0.0)
+
+
+def leg_target_tracking_cost(env, asset_cfg, tolerance: float = .18):
+    """Discourage target errors beyond the compliance needed for loaded steps."""
+    robot = env.scene[asset_cfg.name].data
+    ids = asset_cfg.joint_ids
+    error = (robot.joint_pos_target[:, ids] - robot.joint_pos[:, ids]).abs()
+    return (error - tolerance).clamp_min(0).square().mean(dim=1)
+
+
+class leg_target_slew_cost:
+    """Penalize large changes in the raw position targets sent to the legs."""
+
+    def __init__(self, cfg, env):
+        self.joint_action = env.action_manager.get_term("joint_pos")
+        self.legs = [
+            i for i, name in enumerate(self.joint_action.target_names)
+            if name.startswith(("left_", "right_"))
+        ]
+
+    def __call__(self, env, max_rad_per_s: float = 7.0):
+        manager = env.action_manager
+        delta = (manager.action - manager.prev_action) * self.joint_action.scale
+        excess = delta[:, self.legs].abs() - max_rad_per_s * env.step_dt
+        return excess.clamp_min(0).square().sum(dim=1)
+
+
+class target_limit_cost:
+    """Penalize targets requested outside the calibrated position limits."""
+
+    def __init__(self, cfg, env):
+        self.action = env.action_manager.get_term("joint_pos")
+        limits = cfg.params["target_limits"]
+        bounds = torch.tensor(
+            [limits[name] for name in self.action.target_names], device=env.device
+        )
+        self.lower, self.upper = bounds.unbind(dim=1)
+
+    def __call__(self, env, target_limits, margin: float = .015):
+        requested = self.action.raw_action * self.action.scale + self.action.offset
+        overflow = (self.lower + margin - requested).clamp_min(0)
+        overflow += (requested - self.upper + margin).clamp_min(0)
+        return overflow.square().sum(dim=1)
+
+
+class multi_axis_pulse_tracking:
+    """Reward achieving the commanded translation or rotation along its path."""
+
+    def __init__(self, cfg, env):
+        self.velocity = torch.zeros((env.num_envs, 3), device=env.device)
+        self.alpha = min(1.0, env.step_dt / .22)
+
+    def reset(self, env_ids=None):
+        self.velocity[env_ids if env_ids is not None else slice(None)] = 0.0
+
+    def __call__(self, env, command_name: str = "twist", cross_std: float = .09):
+        term = env.command_manager.get_term(command_name)
+        robot = term.robot.data
+        velocity = torch.cat((robot.root_link_lin_vel_b[:, :2], robot.root_link_ang_vel_b[:, 2:3]), dim=1)
+        self.velocity.lerp_(velocity, self.alpha)
+        cmd = term.command
+        speed = torch.linalg.vector_norm(cmd[:, :2], dim=1)
+        xy_std = (.026 + .20 * speed)[:, None]
+        yaw_std = .09 + .30 * cmd[:, 2].abs()
+        vel_error = ((self.velocity[:, :2] - cmd[:, :2]) / xy_std).square().sum(1)
+        yaw_error = ((self.velocity[:, 2] - cmd[:, 2]) / yaw_std).square()
+        yaw = term.pulse_heading
+        direction = term.pulse_twist[:, :2]
+        world_dir = torch.stack((
+            direction[:, 0] * yaw.cos() - direction[:, 1] * yaw.sin(),
+            direction[:, 0] * yaw.sin() + direction[:, 1] * yaw.cos(),
+        ), dim=1)
+        displacement = robot.root_link_pos_w[:, :2] - term.pulse_origin
+        cross = (displacement[:, 1] * world_dir[:, 0] - displacement[:, 0] * world_dir[:, 1]).abs()
+        cross /= torch.linalg.vector_norm(world_dir, dim=1).clamp_min(1e-4)
+        spin = torch.linalg.vector_norm(direction, dim=1) < .01
+        straight = term.pulse_twist[:, 2].abs() < .01
+        drift = torch.where(spin, torch.linalg.vector_norm(displacement, dim=1), torch.where(straight, cross, 0.0))
+        heading = wrap_to_pi(robot.heading_w - term.pulse_goal_heading)
+        error = vel_error + yaw_error + (drift / cross_std).square() + (heading / .32).square()
+        moving = term.pulse_mask & ((speed > .025) | (cmd[:, 2].abs() > .08))
+        return torch.where(moving, torch.exp(-error), 0.0)
+
+
 class RelativeHeadingVelocityCommand(VelocityCommandCommandOnly):
     """Velocity command where cmd[2] is the heading error in the robot's body frame.
 
@@ -7731,3 +7966,57 @@ def roulade_lateral_velocity_penalty(
     """Body-frame lateral (y) linear velocity² — keeps the roll straight."""
     asset: Entity = env.scene[asset_cfg.name]
     return torch.nan_to_num(asset.data.root_link_lin_vel_b[:, 1].pow(2), nan=0.0)
+
+
+def backward_pitch_guard(
+    env: ManagerBasedRlEnv,
+    free_deg: float = 2.5,
+    wy_free: float = 0.45,
+    wy_weight: float = 0.06,
+    asset_cfg: SceneEntityCfg = _DEFAULT_ASSET_CFG,
+) -> torch.Tensor:
+    """Asymmetric guard against backward trunk lean and backward whip rate.
+
+    jduck's hip_pitch sits ~8 deg from its backward mechanical stop at HOME, and
+    its flat sole extends +57 mm forward vs -15.8 mm behind the ankle. Forward lean
+    can be caught by stepping forward; backward lean hits the hip stop and tips over
+    the short heel. Penalizes pitch < -free_deg and backward pitch-rate (wy < -wy_free)
+    once the trunk approaches or crosses vertical (g_x < 0.05 rad ~ +2.9 deg).
+    """
+    robot = env.scene[asset_cfg.name].data
+    gx = robot.projected_gravity_b[:, 0].clamp(-1.0, 1.0)
+    back_pitch = (-torch.asin(gx) - math.radians(free_deg)).clamp_min(0.0)
+    wy = robot.root_link_ang_vel_b[:, 1]
+    near_back = (gx < 0.05).float()
+    back_wy = (-wy - wy_free).clamp_min(0.0) * near_back
+    return back_pitch.square() + wy_weight * back_wy.square()
+
+
+class stop_split_slew_cost:
+    """Penalize violent hip_pitch snap-back while legs are split at low/zero command."""
+
+    def __init__(self, cfg, env):
+        self.joint_action = env.action_manager.get_term("joint_pos")
+        names = list(self.joint_action.target_names)
+        self.act_hp = [names.index("left_hip_pitch"), names.index("right_hip_pitch")]
+        jnames = list(env.scene["robot"].joint_names)
+        self.jnt_hp = [jnames.index("left_hip_pitch"), jnames.index("right_hip_pitch")]
+
+    def __call__(
+        self,
+        env,
+        command_name: str = "twist",
+        cmd_thresh: float = 0.035,
+        split_free: float = 0.14,
+        max_rad_per_s: float = 3.5,
+    ):
+        cmd = env.command_manager.get_command(command_name)
+        low_cmd = (torch.norm(cmd[:, :2], dim=1) + cmd[:, 2].abs() < cmd_thresh).float()
+        q_hp = env.scene["robot"].data.joint_pos[:, self.jnt_hp]
+        split_gate = ((q_hp[:, 0] + q_hp[:, 1]).abs() - split_free).clamp(0.0, 0.35) / 0.35
+        scale = self.joint_action.scale
+        if isinstance(scale, torch.Tensor):
+            scale = scale[self.act_hp]
+        delta = (env.action_manager.action[:, self.act_hp] - env.action_manager.prev_action[:, self.act_hp]) * scale
+        excess = (delta.abs() - max_rad_per_s * env.step_dt).clamp_min(0.0)
+        return low_cmd * split_gate * excess.square().sum(dim=1)

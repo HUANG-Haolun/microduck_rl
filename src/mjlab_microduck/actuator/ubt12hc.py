@@ -55,6 +55,7 @@ class Ubt12hcActuatorCfg(IdealPdActuatorCfg):
     deadband_counts: float = 2.0       # firmware POSITION_DEADBAND
     rad_per_count: float = RAD_PER_COUNT
     quantize: bool = True              # the firmware sees integer ADC counts
+    use_encoder_bias: bool = False     # share entity.data.encoder_bias with internal ADC pot
 
     def build(self, entity: Entity, target_ids: list[int], target_names: list[str]) -> "Ubt12hcActuator":
         return Ubt12hcActuator(self, entity, target_ids, target_names)
@@ -75,36 +76,50 @@ class Ubt12hcActuator(IdealPdActuator[Ubt12hcActuatorCfg]):
         # Per-env, per-joint encoder phase in [0, 1) counts: where the integer ADC
         # boundaries fall relative to the sim's continuous angle.
         self.adc_phase = torch.rand(shape, dtype=torch.float, device=device)
+        # Per-env dynamic battery bus voltage sag per full-PWM servo (0 = disabled).
+        self.bus_sag = torch.zeros((data.nworld, 1), dtype=torch.float, device=device)
 
     def compute(self, cmd: ActuatorCmd) -> torch.Tensor:
         c = self.cfg
         k = c.rad_per_count
+        pos = cmd.pos
+        if c.use_encoder_bias:
+            pos = pos + self.entity.data.encoder_bias[:, self._target_ids]
         if c.quantize:
-            pos_counts = torch.floor(cmd.pos / k + self.adc_phase)
+            pos_counts = torch.floor(pos / k + self.adc_phase)
             tgt_counts = torch.round(cmd.position_target / k + self.adc_phase)
             err = tgt_counts - pos_counts
         else:
-            err = (cmd.position_target - cmd.pos) / k
+            err = (cmd.position_target - pos) / k
 
         mag = torch.clamp(err.abs() * c.pwm_per_count * self.kp_scale + c.pwm_ff, c.pwm_min, c.pwm_max)
         pwm = torch.where(err.abs() <= c.deadband_counts, torch.zeros_like(mag), mag)
         duty = torch.sign(err) * pwm / 255.0
 
-        tau_stall = c.stall_torque * self.torque_scale
-        w0 = c.no_load_speed * self.speed_scale
+        bus_sag = getattr(self, "bus_sag", None)
+        if bus_sag is not None:
+            duty_sum = duty.abs().sum(dim=1, keepdim=True)
+            sag_mult = torch.clamp(1.0 - bus_sag * duty_sum, min=0.50)
+            tau_stall = c.stall_torque * self.torque_scale * sag_mult
+            w0 = c.no_load_speed * self.speed_scale * sag_mult
+        else:
+            tau_stall = c.stall_torque * self.torque_scale
+            w0 = c.no_load_speed * self.speed_scale
         torque = tau_stall * (duty - cmd.vel / w0)
         # Motor off in the deadband: the H-bridge output is off, no back-EMF braking
         # (the driver's sleep pin stays HIGH, so this is coast, not brake).
         torque = torch.where(pwm == 0, torch.zeros_like(torque), torque)
         return torch.clamp(torque, -tau_stall, tau_stall)
 
-    def set_scales(self, env_ids, torque_scale=None, speed_scale=None, kp_scale=None) -> None:
+    def set_scales(self, env_ids, torque_scale=None, speed_scale=None, kp_scale=None, bus_sag=None) -> None:
         if kp_scale is not None:
             self.kp_scale[env_ids] = kp_scale
         if torque_scale is not None:
             self.torque_scale[env_ids] = torque_scale
         if speed_scale is not None:
             self.speed_scale[env_ids] = speed_scale
+        if bus_sag is not None and hasattr(self, "bus_sag"):
+            self.bus_sag[env_ids] = bus_sag
 
     def reset_encoder_phase(self, env_ids) -> None:
         n = self.adc_phase[env_ids].shape

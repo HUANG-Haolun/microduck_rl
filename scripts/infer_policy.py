@@ -1343,6 +1343,8 @@ def main():
     parser.add_argument("--jduck-noload", type=float, default=4.8, help="(jduck) no-load speed rad/s (JDUCK_NOLOAD)")
     parser.add_argument("--jduck-keys", default=None, metavar="VX,VY,WZ",
                         help="(jduck) key speed limits, e.g. 0.08,0.05,0.25 = the robot's run_robot.sh defaults")
+    parser.add_argument("--jduck-reverse", type=float, default=None, metavar="SPEED",
+                        help="(jduck) rearward key speed in m/s, as a positive value")
     parser.add_argument("--stand-hold", action="store_true",
                         help="(jduck) like jduck_run --stand-hold: at zero command fade the action to 0 (hold HOME)")
     parser.add_argument("--stand-ankle-deg", type=float, default=0.0,
@@ -1350,6 +1352,8 @@ def main():
     parser.add_argument("--wz-scale", type=float, default=1.0,
                         help="(jduck) like jduck_run --wz-scale: yaw sent to the policy = key × this")
     args = parser.parse_args()
+    if args.jduck_reverse is not None and (not math.isfinite(args.jduck_reverse) or args.jduck_reverse < 0 or args.robot != "jduck"):
+        parser.error("--jduck-reverse requires --robot jduck and a finite nonnegative speed")
     if not math.isfinite(args.stand_ankle_deg) or abs(args.stand_ankle_deg) > 10:
         parser.error("--stand-ankle-deg must be within -10 and 10 degrees")
     if args.stand_ankle_deg and (args.robot != "jduck" or not args.stand_hold):
@@ -1525,7 +1529,8 @@ def main():
         policy.vel_max_ang = 1.0      # ±1.0 rad heading error
     elif args.robot == "jduck":
         vx, vy, wz = ([float(x) for x in args.jduck_keys.split(",")] if args.jduck_keys else JDUCK_VEL_LIMITS)
-        policy.vel_max_x, policy.vel_min_x = vx, -vx
+        reverse = vx if args.jduck_reverse is None else args.jduck_reverse
+        policy.vel_max_x, policy.vel_min_x = vx, -reverse
         policy.vel_max_y, policy.vel_min_y = vy, -vy
         policy.vel_max_ang = wz
     else:
@@ -1817,8 +1822,8 @@ def main():
 
     print("\nKeyboard controls (type in THIS terminal — the viewer window no longer captures keys):")
     print("  [ Velocity mode (default) ]")
-    print("  UP arrow:         increase lin_vel_x (push/accelerate)")
-    print("  DOWN arrow:       decrease lin_vel_x (0=coast, negative=brake)")
+    print(f"  UP arrow:         forward {policy.vel_max_x:.2f} m/s")
+    print(f"  DOWN arrow:       backward {abs(policy.vel_min_x):.2f} m/s")
     if args.roller:
         print("  LEFT/RIGHT arrow: turn left/right (ang_vel_z heading error)")
         print("  A / E:            turn left/right (ang_vel_z, incremental)")

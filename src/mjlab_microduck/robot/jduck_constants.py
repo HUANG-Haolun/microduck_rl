@@ -162,6 +162,9 @@ _dl = os.environ.get("JDUCK_ACT_DELAY", "")
 JDUCK_ACT_DELAY = tuple(int(x) for x in _dl.split(",")) if _dl else (1, 3)
 if _dl:
     JDUCK_FW_TAG += f"_dl{JDUCK_ACT_DELAY[0]}-{JDUCK_ACT_DELAY[1]}"
+JDUCK_ACTUATOR_BIAS = os.environ.get("JDUCK_ACTUATOR_BIAS", "0") == "1"
+if JDUCK_ACTUATOR_BIAS:
+    JDUCK_FW_TAG += "_potbias"
 
 if JDUCK_ACTUATOR == "ubt12hc":
     # Command delay: 1–3 physics steps (5–15 ms) by default. The serial round trip for 14
@@ -181,6 +184,7 @@ if JDUCK_ACTUATOR == "ubt12hc":
         frictionloss=float(os.environ.get("JDUCK_FRICTION", "0.01")),
         delay_min_lag=JDUCK_ACT_DELAY[0],
         delay_max_lag=JDUCK_ACT_DELAY[1],
+        use_encoder_bias=JDUCK_ACTUATOR_BIAS,
         **JDUCK_FW_LAW,
     )
 else:

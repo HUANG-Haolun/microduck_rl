@@ -79,6 +79,42 @@ JDUCK_YAW_REL_W = float(os.environ.get("JDUCK_YAW_REL_W", "0"))
 # straight/sideways commands. The sampler keeps this disjoint from pure turns.
 JDUCK_AXIS_FRACTION = float(os.environ.get("JDUCK_AXIS_FRACTION", "0"))
 assert 0.0 <= JDUCK_AXIS_FRACTION <= 1.0, JDUCK_AXIS_FRACTION
+JDUCK_WALK_STOP = float(os.environ.get("JDUCK_WALK_STOP", "0"))
+assert 0.0 <= JDUCK_WALK_STOP <= 1.0, JDUCK_WALK_STOP
+JDUCK_FAST_PULSE = float(os.environ.get("JDUCK_FAST_PULSE", "0"))
+JDUCK_FAST_TRACK_W = float(os.environ.get("JDUCK_FAST_TRACK_W", "0"))
+JDUCK_TRACK_ALL_PULSES = os.environ.get("JDUCK_TRACK_ALL_PULSES", "0") == "1"
+JDUCK_MULTI_AXIS_W = float(os.environ.get("JDUCK_MULTI_AXIS_W", "0"))
+JDUCK_MULTI_AXIS_CROSS = float(os.environ.get("JDUCK_MULTI_AXIS_CROSS", ".09"))
+JDUCK_KEYBOARD_MIX = os.environ.get("JDUCK_KEYBOARD_MIX", "0") == "1"
+JDUCK_ABRUPT_FRACTION = float(os.environ.get("JDUCK_ABRUPT_FRACTION", ".35"))
+JDUCK_MULTI_AXIS_HOLD = tuple(map(float, os.environ.get("JDUCK_MULTI_AXIS_HOLD", "2.3,5.8").split(",")))
+JDUCK_TARGET_LIMITS = os.environ.get("JDUCK_TARGET_LIMITS", "")
+JDUCK_TRACKING_COST = float(os.environ.get("JDUCK_TRACKING_COST", "0"))
+JDUCK_SLEW_COST = float(os.environ.get("JDUCK_SLEW_COST", "0"))
+JDUCK_LIMIT_COST = float(os.environ.get("JDUCK_LIMIT_COST", "0"))
+JDUCK_FOOT_LENGTH_MIN = float(os.environ.get("JDUCK_FOOT_LENGTH_MIN", "1"))
+JDUCK_FOOT_WIDTH_MIN = float(os.environ.get("JDUCK_FOOT_WIDTH_MIN", "1"))
+JDUCK_FOOT_SHIFT = float(os.environ.get("JDUCK_FOOT_SHIFT", "0"))
+JDUCK_ENC_BIAS = float(os.environ.get("JDUCK_ENC_BIAS", "0"))
+JDUCK_SHORT_PULSE = float(os.environ.get("JDUCK_SHORT_PULSE", "0"))
+_ramp_rng = os.environ.get("JDUCK_RAMP_RANGE", "")
+JDUCK_RAMP_RANGE = tuple(float(x) for x in _ramp_rng.split(",")) if _ramp_rng else None
+JDUCK_BACK_GUARD_W = float(os.environ.get("JDUCK_BACK_GUARD_W", "0"))
+JDUCK_STOP_SPLIT_W = float(os.environ.get("JDUCK_STOP_SPLIT_W", "0"))
+JDUCK_HEAD_TRACKING_COST = float(os.environ.get("JDUCK_HEAD_TRACKING_COST", "0"))
+_com_xb = os.environ.get("JDUCK_COM_X_BIAS", "")
+JDUCK_COM_X_BIAS = tuple(float(x) for x in _com_xb.split(",")) if _com_xb else None
+JDUCK_COM_MAX = float(os.environ.get("JDUCK_COM_MAX", "0"))
+JDUCK_CLEARANCE_H = float(os.environ.get("JDUCK_CLEARANCE_H", "0"))
+JDUCK_SWING_W = float(os.environ.get("JDUCK_SWING_W", "0"))
+JDUCK_ANG_MOM_W = float(os.environ.get("JDUCK_ANG_MOM_W", "0"))
+JDUCK_NECK_VEL_W = float(os.environ.get("JDUCK_NECK_VEL_W", "0"))
+JDUCK_ACT_RATE_SCALE = float(os.environ.get("JDUCK_ACT_RATE_SCALE", "1"))
+assert not JDUCK_MULTI_AXIS_W or JDUCK_WALK_STOP > 0
+assert 0.0 <= JDUCK_FAST_PULSE <= 1.0
+assert not JDUCK_FAST_PULSE or JDUCK_WALK_STOP > 0
+assert not JDUCK_FAST_TRACK_W or JDUCK_FAST_PULSE > 0
 # JDUCK_CMD_CURR=<iter>: train with the DEFAULT ranges/stds (0.25,0.15,0.8 / 0.198,0.566) until <iter>,
 # then switch to JDUCK_CMD / JDUCK_LIN_STD (lin std via a midway step at <iter>+1000). O5a/O5b
 # (narrow range + std 0.06 from step 0) never learned to step: air_time stayed 0.01 vs O1's 0.36
@@ -107,6 +143,16 @@ JDUCK_STANCE_L1 = float(os.environ.get("JDUCK_STANCE_L1", "0"))
 JDUCK_STANCE_L1_START = int(os.environ.get("JDUCK_STANCE_L1_START", "0"))
 # JDUCK_STAND_TILT=<w>: add −w · (|pitch| + |roll|) of the trunk at zero command (stand_tilt_l1). `_tl<w>`.
 JDUCK_STAND_TILT = float(os.environ.get("JDUCK_STAND_TILT", "0"))
+# JDUCK_FOOT_MU=<lo>,<hi>: foot-pad friction range (stock microduck 0.7–1.3). 2026-11-19: the real feet are soft
+# printed plastic and slip; on the robot N8s20c's trunk yawed at 69°/s std (sim 7–9°/s) with ±200°/s spikes at
+# each foot strike, then pitched forward and fell. `_mu<lo>-<hi>` in the name.
+_mu = os.environ.get("JDUCK_FOOT_MU", "")
+JDUCK_FOOT_MU = tuple(float(x) for x in _mu.split(",")) if _mu else None
+# JDUCK_YAW_KICK=<rad/s>: extra frequent trunk yaw-rate kicks (±value, every 0.5–1.5 s) on top of the stock pushes,
+# standing in for the foot-strike twist above. `_yk<v>` in the name.
+JDUCK_YAW_KICK = float(os.environ.get("JDUCK_YAW_KICK", "0"))
+JDUCK_PITCH_KICK = float(os.environ.get("JDUCK_PITCH_KICK", "0"))
+JDUCK_ROLL_KICK = float(os.environ.get("JDUCK_ROLL_KICK", "0"))
 # JDUCK_POSE_STAND_STD=<rad>: zero-command pose-reward std for hip_pitch and knee (default 0.15, microduck's).
 # O8d/O11a/O12a stood with hip pitch ±8–13° and bent knees (gate 5°): at 0.15 an 8° offset still keeps
 # 42 % of the pose term; at 0.07 it keeps 2 %. Walking stds unchanged. Adds `_ps<std>` to the name.
@@ -131,7 +177,9 @@ def jduck_command_ranges_curriculum(env, env_ids, command_name: str, stages: lis
 # limits. The limits are asymmetric, so take the smaller side to stay symmetric.
 # neck_pitch [-1.53, 1.75], head_pitch [-1.63, 1.60], head_yaw [-0.85, 0.68],
 # head_roll [-0.33, 0.29].
-JDUCK_HEAD_CAPS = (1.10, 1.10, 0.60, 0.26)
+_hcaps = os.environ.get("JDUCK_HEAD_CAPS", "")
+JDUCK_HEAD_CAPS = tuple(float(x) for x in _hcaps.split(",")) if _hcaps else (1.10, 1.10, 0.60, 0.26)
+assert len(JDUCK_HEAD_CAPS) == 4, JDUCK_HEAD_CAPS
 
 # UBT-12HC replica DR (per joint, per episode). Stall torque −20/+15 %: the
 # settle test falls at −25 %, so this keeps training feasible while teaching
@@ -147,6 +195,10 @@ if _tdr:
 _fr = os.environ.get("JDUCK_FRICTION_DR", "")
 JDUCK_FRICTION_SCALE = tuple(float(x) for x in _fr.split(",")) if _fr else None
 JDUCK_SPEED_SCALE = (0.85, 1.15)
+_supply = os.environ.get("JDUCK_SUPPLY_DR", "")
+JDUCK_SUPPLY_SCALE = tuple(float(x) for x in _supply.split(",")) if _supply else None
+_bsag = os.environ.get("JDUCK_BUS_SAG", "")
+JDUCK_BUS_SAG = tuple(float(x) for x in _bsag.split(",")) if _bsag else None
 # Firmware KP spread (JDUCK_KP_DR=<lo>,<hi> as a multiplier on K, default off).
 # e.g. 0.75,1.25 → K=16 trains on K∈[12, 20]. Adds `_kpdr<lo>-<hi>` to the name.
 _kp = os.environ.get("JDUCK_KP_DR", "")
@@ -293,6 +345,8 @@ def randomize_ubt12hc(
     speed_range: tuple[float, float],
     kp_range: tuple[float, float] | None = None,
     asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+    supply_range: tuple[float, float] | None = None,
+    bus_sag_range: tuple[float, float] | None = None,
 ):
     """Per-episode stall-torque / no-load-speed scale + encoder phase for the
     UBT-12HC replica (non-accumulating: absolute scales are written every time).
@@ -313,8 +367,16 @@ def randomize_ubt12hc(
             # per-joint: servos differ from each other
             return torch.rand(len(env_ids), n, device=env.device) * (hi - lo) + lo
 
-        act.set_scales(env_ids, torque_scale=u(*torque_range), speed_scale=u(*speed_range),
-                       kp_scale=u(*kp_range) if kp_range else None)
+        supply = 1.0
+        if supply_range:
+            lo, hi = supply_range
+            supply = lo + (hi - lo) * torch.rand((len(env_ids), 1), device=env.device)
+        bsag = None
+        if bus_sag_range:
+            s_lo, s_hi = bus_sag_range
+            bsag = s_lo + (s_hi - s_lo) * torch.rand((len(env_ids), 1), device=env.device)
+        act.set_scales(env_ids, torque_scale=u(*torque_range) * supply, speed_scale=u(*speed_range) * supply,
+                       kp_scale=u(*kp_range) if kp_range else None, bus_sag=bsag)
         act.reset_encoder_phase(env_ids)
 
 
@@ -503,7 +565,13 @@ class heading_hold:
         self.err = torch.where(changed, torch.zeros_like(self.err), self.err)
         wz = env.scene[asset_cfg.name].data.root_link_ang_vel_b[:, 2]
         self.err += (cmd[:, 2] - wz) * self.dt
-        return torch.exp(-torch.square(self.err) / std**2)
+        err = self.err
+        term = env.command_manager.get_term(command_name)
+        if isinstance(term, microduck_mdp.WalkStopVelocityCommand):
+            goal = term.pulse_goal_heading if term.cfg.multi_axis else term.pulse_heading
+            pulse_err = microduck_mdp.wrap_to_pi(term.robot.data.heading_w - goal)
+            err = torch.where(term.pulse_mask, pulse_err, err)
+        return torch.exp(-torch.square(err) / std**2)
 
 
 def stance_l1_when_standing(
@@ -702,7 +770,8 @@ def make_jduck_velocity_env_cfg(
             func=randomize_ubt12hc,
             mode="reset",
             params={"torque_range": JDUCK_TORQUE_SCALE, "speed_range": JDUCK_SPEED_SCALE,
-                    "kp_range": JDUCK_KP_SCALE},
+                    "kp_range": JDUCK_KP_SCALE, "supply_range": JDUCK_SUPPLY_SCALE,
+                    "bus_sag_range": JDUCK_BUS_SAG},
         )
 
     if JDUCK_FRICTION_SCALE:
@@ -721,7 +790,39 @@ def make_jduck_velocity_env_cfg(
     twist.ranges.lin_vel_y = JDUCK_LIN_VEL_Y
     twist.ranges.ang_vel_z = JDUCK_ANG_VEL_Z
     twist.rel_axis_envs = JDUCK_AXIS_FRACTION
+    if JDUCK_WALK_STOP:
+        twist = microduck_mdp.WalkStopVelocityCommandCfg(
+            **vars(twist), pulse_fraction=JDUCK_WALK_STOP, fast_fraction=JDUCK_FAST_PULSE,
+            multi_axis=JDUCK_MULTI_AXIS_W > 0,
+            keyboard_mix=JDUCK_KEYBOARD_MIX,
+            abrupt_fraction=JDUCK_ABRUPT_FRACTION,
+            multi_axis_hold_range=JDUCK_MULTI_AXIS_HOLD,
+            short_pulse_fraction=JDUCK_SHORT_PULSE,
+            ramp_range_s=JDUCK_RAMP_RANGE,
+        )
+        twist.init_velocity_prob = 0.0
     cfg.commands["twist"] = twist
+    if JDUCK_TARGET_LIMITS:
+        import json
+
+        target_limits = {
+            name: tuple(bounds) for name, bounds in json.loads(JDUCK_TARGET_LIMITS).items()
+        }
+        cfg.actions["joint_pos"].clip = target_limits
+        if JDUCK_LIMIT_COST > 0:
+            cfg.rewards["target_limit_cost"] = RewardTermCfg(
+                func=microduck_mdp.target_limit_cost, weight=-JDUCK_LIMIT_COST,
+                params={"target_limits": target_limits},
+            )
+    if JDUCK_TRACKING_COST > 0:
+        cfg.rewards["leg_tracking_cost"] = RewardTermCfg(
+            func=microduck_mdp.leg_target_tracking_cost, weight=-JDUCK_TRACKING_COST,
+            params={"asset_cfg": SceneEntityCfg("robot", joint_names=r"(left|right)_(hip_.*|knee|ankle)")},
+        )
+    if JDUCK_SLEW_COST > 0:
+        cfg.rewards["leg_target_slew_cost"] = RewardTermCfg(
+            func=microduck_mdp.leg_target_slew_cost, weight=-JDUCK_SLEW_COST,
+        )
 
     # Tracking std must scale with the command range. With microduck's
     # std²=0.1 and jduck's ±0.25 m/s, STANDING STILL already earns ~83% of
@@ -862,6 +963,70 @@ def make_jduck_velocity_env_cfg(
                     "asset_cfg": SceneEntityCfg("robot", joint_names=(r".*hip_yaw.*", r".*hip_roll.*", r".*hip_pitch.*",
                                                                      r".*knee.*", r".*ankle.*") if JDUCK_STANCE_ALL
                                                 else (r".*hip_pitch.*", r".*knee.*"))})
+    if JDUCK_FOOT_MU:
+        # MuJoCo uses max(geom1, geom2) friction per contact and mjlab's ground plane is 1.0, so the stock
+        # foot_friction DR (0.7–1.3, or any range ≤ 1) never changed the foot–floor contact. Put the floor at
+        # the bottom of the range so the foot's sampled value is the one that counts.
+        cfg.events["foot_friction"].params["ranges"] = JDUCK_FOOT_MU
+        _prev_spec_fn = cfg.scene.spec_fn
+
+        def _low_friction_floor(spec, _lo=JDUCK_FOOT_MU[0], _prev=_prev_spec_fn):
+            if _prev is not None:
+                _prev(spec)
+            for g in spec.body("terrain").geoms:
+                g.friction = [_lo, g.friction[1], g.friction[2]]
+
+        cfg.scene.spec_fn = _low_friction_floor
+    if JDUCK_ENC_BIAS > 0 and "encoder_bias" in cfg.events:
+        cfg.events["encoder_bias"].mode = "reset"
+        cfg.events["encoder_bias"].params["bias_range"] = (-JDUCK_ENC_BIAS, JDUCK_ENC_BIAS)
+    if JDUCK_FOOT_LENGTH_MIN < 1 or JDUCK_FOOT_SHIFT:
+        from mjlab.envs.mdp import dr
+
+        soles = SceneEntityCfg("robot", geom_names=r"(left|right)_foot_collision")
+        if JDUCK_FOOT_LENGTH_MIN < 1:
+            cfg.events["foot_length"] = EventTermCfg(
+                func=dr.geom_size, mode="reset",
+                params={"ranges": (JDUCK_FOOT_LENGTH_MIN, 1.0), "axes": [0],
+                        "operation": "scale", "asset_cfg": soles},
+            )
+        if JDUCK_FOOT_SHIFT:
+            cfg.events["foot_shift"] = EventTermCfg(
+                func=dr.geom_pos, mode="reset",
+                params={"ranges": (-JDUCK_FOOT_SHIFT, JDUCK_FOOT_SHIFT), "axes": [0],
+                        "operation": "add", "asset_cfg": deepcopy(soles)},
+            )
+    if JDUCK_FOOT_WIDTH_MIN < 1:
+        from mjlab.envs.mdp import dr
+
+        soles_y = SceneEntityCfg("robot", geom_names=r"(left|right)_foot_collision")
+        cfg.events["foot_width"] = EventTermCfg(
+            func=dr.geom_size, mode="reset",
+            params={"ranges": (JDUCK_FOOT_WIDTH_MIN, 1.0), "axes": [1],
+                    "operation": "scale", "asset_cfg": soles_y},
+        )
+    if JDUCK_YAW_KICK > 0:
+        from mjlab.envs import mdp as _mjmdp
+        cfg.events["yaw_kick"] = EventTermCfg(
+            func=_mjmdp.push_by_setting_velocity, mode="interval", interval_range_s=(0.5, 1.5),
+            params={"velocity_range": {"yaw": (-JDUCK_YAW_KICK, JDUCK_YAW_KICK), "roll": (-0.3 * JDUCK_YAW_KICK, 0.3 * JDUCK_YAW_KICK)},
+                    "asset_cfg": SceneEntityCfg("robot")})
+    if JDUCK_PITCH_KICK > 0:
+        from mjlab.envs import mdp as _mjmdp
+
+        cfg.events["pitch_kick"] = EventTermCfg(
+            func=_mjmdp.push_by_setting_velocity, mode="interval", interval_range_s=(0.7, 2.3),
+            params={"velocity_range": {"pitch": (-JDUCK_PITCH_KICK, JDUCK_PITCH_KICK)},
+                    "asset_cfg": SceneEntityCfg("robot")},
+        )
+    if JDUCK_ROLL_KICK > 0:
+        from mjlab.envs import mdp as _mjmdp
+
+        cfg.events["roll_kick"] = EventTermCfg(
+            func=_mjmdp.push_by_setting_velocity, mode="interval", interval_range_s=(0.6, 2.0),
+            params={"velocity_range": {"roll": (-JDUCK_ROLL_KICK, JDUCK_ROLL_KICK)},
+                    "asset_cfg": SceneEntityCfg("robot")},
+        )
     if JDUCK_STAND_TILT > 0:
         cfg.rewards["stand_tilt"] = RewardTermCfg(func=stand_tilt_l1, weight=-JDUCK_STAND_TILT,
                                                   params={"command_threshold": 0.01})
@@ -896,6 +1061,61 @@ def make_jduck_velocity_env_cfg(
     if JDUCK_HEADING_W > 0:
         cfg.rewards["heading_hold"] = RewardTermCfg(
             func=heading_hold, weight=JDUCK_HEADING_W, params={"std": JDUCK_HEADING_STD, "command_name": "twist"})
+    if JDUCK_FAST_TRACK_W > 0:
+        cfg.rewards["fast_pulse_tracking"] = RewardTermCfg(
+            func=microduck_mdp.fast_pulse_tracking, weight=JDUCK_FAST_TRACK_W,
+            params={"speed_std": 0.04, "lateral_std": 0.06, "command_name": "twist",
+                    "all_pulses": JDUCK_TRACK_ALL_PULSES},
+        )
+    if JDUCK_MULTI_AXIS_W > 0:
+        cfg.rewards["multi_axis_pulse_tracking"] = RewardTermCfg(
+            func=microduck_mdp.multi_axis_pulse_tracking, weight=JDUCK_MULTI_AXIS_W,
+            params={"cross_std": JDUCK_MULTI_AXIS_CROSS},
+        )
+    if JDUCK_BACK_GUARD_W > 0:
+        cfg.rewards["backward_pitch_guard"] = RewardTermCfg(
+            func=microduck_mdp.backward_pitch_guard, weight=-JDUCK_BACK_GUARD_W,
+            params={"asset_cfg": SceneEntityCfg("robot")},
+        )
+    if JDUCK_STOP_SPLIT_W > 0:
+        cfg.rewards["stop_split_slew_cost"] = RewardTermCfg(
+            func=microduck_mdp.stop_split_slew_cost, weight=-JDUCK_STOP_SPLIT_W,
+        )
+    if JDUCK_HEAD_TRACKING_COST > 0:
+        cfg.rewards["head_tracking_cost"] = RewardTermCfg(
+            func=microduck_mdp.leg_target_tracking_cost, weight=-JDUCK_HEAD_TRACKING_COST,
+            params={"asset_cfg": SceneEntityCfg("robot", joint_names=r"(neck_pitch|head_.*)"),
+                    "tolerance": 0.22},
+        )
+    if JDUCK_COM_X_BIAS:
+        from mjlab.envs.mdp import dr
+
+        cfg.events["randomize_com_x_bias"] = EventTermCfg(
+            func=dr.body_ipos, mode="reset",
+            params={"asset_cfg": SceneEntityCfg("robot", body_names=("trunk_base",)),
+                    "operation": "add", "axes": [0], "ranges": JDUCK_COM_X_BIAS},
+        )
+    if JDUCK_COM_MAX > 0 and 'com_range' in cfg.curriculum:
+        cfg.curriculum['com_range'].params['range_stages'][-1]['range'] = JDUCK_COM_MAX
+    if JDUCK_CLEARANCE_H > 0:
+        cfg.rewards["foot_clearance"].params["target_height"] = JDUCK_CLEARANCE_H
+        cfg.rewards["foot_swing_height"].params["target_height"] = JDUCK_CLEARANCE_H
+    if JDUCK_SWING_W > 0:
+        cfg.rewards["foot_swing_height"].weight = -JDUCK_SWING_W
+    if JDUCK_ANG_MOM_W > 0 and "angular_momentum" in cfg.rewards:
+        cfg.rewards["angular_momentum"].weight = -JDUCK_ANG_MOM_W
+    if JDUCK_NECK_VEL_W > 0:
+        cfg.rewards["neck_joint_vel_l2"] = RewardTermCfg(
+            func=microduck_mdp.neck_joint_vel_l2,
+            weight=-JDUCK_NECK_VEL_W,
+        )
+    if JDUCK_ACT_RATE_SCALE != 1.0:
+        cfg.rewards["action_rate_l2"].weight *= JDUCK_ACT_RATE_SCALE
+        if "action_rate_weight" in cfg.curriculum:
+            st = cfg.curriculum["action_rate_weight"].params["weight_stages"]
+            cfg.curriculum["action_rate_weight"].params["weight_stages"] = [
+                {**s, "weight": s["weight"] * JDUCK_ACT_RATE_SCALE} for s in st
+            ]
     if JDUCK_GYRO_NOISE > 0:
         from mjlab.utils.noise import UniformNoiseCfg as _Un
         cfg.observations["actor"].terms["base_ang_vel"].noise = _Un(n_min=-JDUCK_GYRO_NOISE, n_max=JDUCK_GYRO_NOISE)
@@ -908,6 +1128,10 @@ JduckRlCfg.experiment_name = f"jduck_velocity_{JDUCK_ACTUATOR}"
 if JDUCK_ACTUATOR == "ubt12hc":
     JduckRlCfg.experiment_name += f"_{JDUCK_FW_TAG}"
 JduckRlCfg.experiment_name += f"_home{JDUCK_HOME}"
+if JDUCK_WALK_STOP:
+    JduckRlCfg.experiment_name += f"_pulse{JDUCK_WALK_STOP:g}"
+if JDUCK_SUPPLY_SCALE:
+    JduckRlCfg.experiment_name += f"_supply{JDUCK_SUPPLY_SCALE[0]:g}-{JDUCK_SUPPLY_SCALE[1]:g}"
 if JDUCK_STAND == "v1":
     JduckRlCfg.experiment_name += "_standpen"
 elif JDUCK_STAND == "v2":
@@ -990,6 +1214,10 @@ if JDUCK_CAPS_S > 0 or JDUCK_CAPS_T > 0:
         JduckRlCfg.experiment_name += f"s{JDUCK_CAPS_START}"
 if JDUCK_STAND_TILT > 0:
     JduckRlCfg.experiment_name += f"_tl{JDUCK_STAND_TILT:g}"
+if JDUCK_FOOT_MU:
+    JduckRlCfg.experiment_name += f"_mu{JDUCK_FOOT_MU[0]:g}-{JDUCK_FOOT_MU[1]:g}"
+if JDUCK_YAW_KICK > 0:
+    JduckRlCfg.experiment_name += f"_yk{JDUCK_YAW_KICK:g}"
 if JDUCK_STANCE_L1 > 0:
     JduckRlCfg.experiment_name += f"_sl{JDUCK_STANCE_L1:g}"
     if JDUCK_STANCE_L1_START > 0:
